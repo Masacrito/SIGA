@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Grupo;
 use App\Models\Inscripcion;
 use App\Models\PeriodoEscolar;
+use App\Models\Recursamiento;
 use App\Support\Semaforo;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -14,7 +15,8 @@ class SemaforoController extends Controller
 {
     /**
      * CU-06: alumnos activos de los grupos que ve el usuario, del más al menos
-     * faltista. Las bajas no aparecen.
+     * faltista. Las bajas no aparecen. Los que recursan una materia en esos
+     * grupos salen como recursador (una vez; si también se ve su grupo, con su grupo).
      */
     public function index(Request $request): JsonResponse
     {
@@ -36,13 +38,20 @@ class SemaforoController extends Controller
             ->whereIn('grupo_id', $grupos->keys())
             ->whereRelation('alumno', 'activo', true)
             ->get();
-        $riesgo = Semaforo::calcular($inscripciones->pluck('alumno_id')->all(), $periodo->id);
+        $recursan = Recursamiento::with('alumno')
+            ->whereIn('grupo_id', $grupos->keys())
+            ->whereNotIn('alumno_id', $inscripciones->pluck('alumno_id'))
+            ->whereRelation('alumno', 'activo', true)
+            ->get()->unique('alumno_id');
+        $lista = $inscripciones->map(fn (Inscripcion $i) => [$i->alumno, $i->grupo_id, $i->situacion_academica])
+            ->merge($recursan->map(fn (Recursamiento $r) => [$r->alumno, $r->grupo_id, 'recursador']));
+        $riesgo = Semaforo::calcular($lista->map(fn ($f) => $f[0]->id)->all(), $periodo->id);
 
-        $filas = $inscripciones
-            ->map(fn (Inscripcion $i) => [
-                'alumno' => $i->alumno->only(['id', 'matricula', 'nombre', 'activo']) + ['situacion_academica' => $i->situacion_academica],
-                'grupo' => $grupos[$i->grupo_id]->aApi(),
-            ] + $riesgo[$i->alumno_id])
+        $filas = $lista
+            ->map(fn ($f) => [
+                'alumno' => $f[0]->only(['id', 'matricula', 'nombre', 'activo']) + ['situacion_academica' => $f[2]],
+                'grupo' => $grupos[$f[1]]->aApi(),
+            ] + $riesgo[$f[0]->id])
             ->when($datos['nivel'] ?? null, fn ($c, $nivel) => $c->where('nivel_riesgo', $nivel))
             ->sortBy([['porcentaje_inasistencia', 'desc'], ['alumno.nombre', 'asc']])
             ->values();

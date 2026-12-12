@@ -40,6 +40,20 @@ info:
          lo pedía, así que el servidor no tenía forma de saber a qué sesión
          pertenecía el registro.
 
+    CAMBIOS EN v1.10.0 (2026-12-11, recursadores):
+      - Un alumno puede recursar una materia en otro grupo (contraturno) sin
+        dejar su grupo: POST/DELETE /alumnos/{alumno_id}/recursamientos.
+      - GET /grupos/{grupo_id}/alumnos acepta ?materia_id: agrega al final, con
+        situacion_academica = recursador, a quienes recursan esa materia en ese
+        grupo. La app debe mandarlo (materia del horario) para que salgan.
+      - Lote, sincronizar y POST /asistencias aceptan a esos alumnos en el
+        horario de esa materia; sus clases cuentan en su semáforo.
+      - AlumnoExpediente trae recursamientos del periodo activo.
+      - El grupo donde recursa también lo ve: sale en /semaforo-riesgo de ese
+        grupo como recursador (una sola vez si también se ve su grupo) y al
+        final de /reportes con "Recursa <clave>". Quien ve ese grupo puede abrir
+        su expediente, historial, observaciones y calificaciones.
+
     CAMBIOS EN v1.9.0 (2026-11-14, importación de docentes y orientadores):
       - Plantilla e importación tipo "docentes": hoja Personal (una fila por
         persona, por número de empleado; para orientadores, los grupos que
@@ -114,7 +128,7 @@ info:
       en vez de sesion_clase_id); AsistenciaInput separado en online/offline;
       resultados por registro en lote y sincronizar; gestión de roles/permisos,
       padres/tutores y GET /alumnos agregados.
-  version: 1.9.0
+  version: 1.10.0
 
 servers:
   - url: http://127.0.0.1:8000/api
@@ -293,9 +307,15 @@ paths:
         que tiene al menos un horario asignado; si no, 403. Quien tenga el
         permiso ver_todos_los_grupos (administrador) puede consultar cualquiera.
         Incluye bajas (activo=false) para que la lista cuadre con la de papel.
+        Con materia_id (la del horario) se agregan al final, como recursador,
+        los alumnos de otros grupos que recursan esa materia en este grupo.
       x-permission: registrar_asistencia
       parameters:
         - $ref: '#/components/parameters/GrupoId'
+        - name: materia_id
+          in: query
+          description: Materia del horario; sin ella no salen los recursadores
+          schema: { type: integer }
       responses:
         '200':
           description: Lista de alumnos inscritos en el grupo en el periodo activo
@@ -1150,6 +1170,56 @@ paths:
         '403': { $ref: '#/components/responses/SinPermiso' }
         '404': { $ref: '#/components/responses/NoEncontrado' }
         '422': { $ref: '#/components/responses/ErrorValidacion' }
+
+  /alumnos/{alumno_id}/recursamientos:
+    post:
+      tags: [Administrador]
+      summary: Agregar una materia que el alumno recursa en otro grupo
+      description: >
+        El alumno sigue en su grupo; además sale en la lista de esa materia en
+        ese grupo como recursador. 422 si el grupo no es del periodo activo, es
+        su propio grupo, no tiene horario de esa materia o ya la recursa ahí.
+      x-permission: gestionar_catalogos
+      parameters:
+        - $ref: '#/components/parameters/AlumnoId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grupo_id, materia_id]
+              properties:
+                grupo_id: { type: integer }
+                materia_id: { type: integer }
+      responses:
+        '201':
+          description: Recursamiento creado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Recursamiento' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422': { $ref: '#/components/responses/ErrorValidacion' }
+
+  /alumnos/{alumno_id}/recursamientos/{recursamiento_id}:
+    delete:
+      tags: [Administrador]
+      summary: Quitar una materia que recursa (sus asistencias ya capturadas se conservan)
+      x-permission: gestionar_catalogos
+      parameters:
+        - $ref: '#/components/parameters/AlumnoId'
+        - name: recursamiento_id
+          in: path
+          required: true
+          schema: { type: integer }
+      responses:
+        '204':
+          description: Eliminado
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
 
   /alumnos/{alumno_id}/padres:
     parameters:
@@ -2315,6 +2385,9 @@ components:
             riesgo:
               nullable: true
               allOf: [{ $ref: '#/components/schemas/RiesgoAlumno' }]
+            recursamientos:
+              type: array
+              items: { $ref: '#/components/schemas/Recursamiento' }
             tutores:
               type: array
               items:
@@ -2324,6 +2397,18 @@ components:
                     properties:
                       parentesco: { type: string, nullable: true }
                       es_principal: { type: boolean }
+
+    Recursamiento:
+      type: object
+      properties:
+        id: { type: integer }
+        grupo: { $ref: '#/components/schemas/Grupo' }
+        materia:
+          type: object
+          properties:
+            id: { type: integer }
+            clave: { type: string }
+            nombre: { type: string }
 
     AsistenciaHistorial:
       type: object

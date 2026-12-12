@@ -88,6 +88,8 @@ Route::middleware(['auth:sanctum', 'password.vigente'])->group(function () {
         // Carga manual: alumnos con su inscripción y horarios (docente ↔ grupo)
         Route::post('/alumnos', [Api\AlumnoController::class, 'store']);
         Route::put('/alumnos/{alumno}', [Api\AlumnoController::class, 'update']);
+        Route::post('/alumnos/{alumno}/recursamientos', [Api\AlumnoController::class, 'recursar']);
+        Route::delete('/alumnos/{alumno}/recursamientos/{recursamiento}', [Api\AlumnoController::class, 'dejarDeRecursar'])->scopeBindings();
         Route::get('/horarios', [Api\HorarioController::class, 'index']);
         Route::post('/horarios', [Api\HorarioController::class, 'store']);
         Route::put('/horarios/{horario}', [Api\HorarioController::class, 'update']);

@@ -108,17 +108,20 @@ class Usuario extends Authenticatable
     }
 
     /**
-     * Un alumno es visible si su grupo del periodo activo lo es (expediente,
-     * observaciones, calificaciones). Sin inscripción activa solo lo ve quien ve todo.
+     * Un alumno es visible si su grupo del periodo activo lo es, o uno donde
+     * recursa una materia (expediente, observaciones, calificaciones). Sin
+     * inscripción activa solo lo ve quien ve todo.
      */
     public function puedeVerAlumno(Alumno $alumno): bool
     {
-        if ($this->tienePermiso('ver_todos_los_grupos')) {
-            return true;
-        }
-        $grupoId = $alumno->inscripciones()->where('periodo_id', PeriodoEscolar::activo()?->id)->value('grupo_id');
+        return $this->tienePermiso('ver_todos_los_grupos')
+            || $this->veAlgunGrupo($alumno->gruposDelPeriodo(PeriodoEscolar::activo()?->id));
+    }
 
-        return $grupoId && Grupo::visiblesPara($this)->whereKey($grupoId)->exists();
+    /** @param  int[]  $grupoIds */
+    public function veAlgunGrupo(array $grupoIds): bool
+    {
+        return $grupoIds && Grupo::visiblesPara($this)->whereKey($grupoIds)->exists();
     }
 
     /** Pasar lista en un horario: el docente dueño, o quien ve todos los grupos (suplencias). */

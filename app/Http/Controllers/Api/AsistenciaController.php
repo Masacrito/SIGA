@@ -3,10 +3,10 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Models\Alumno;
 use App\Models\Asistencia;
 use App\Models\Grupo;
 use App\Models\Horario;
-use App\Models\Inscripcion;
 use App\Models\PeriodoEscolar;
 use App\Models\SesionClase;
 use Illuminate\Http\JsonResponse;
@@ -148,9 +148,9 @@ class AsistenciaController extends Controller
         ]);
         $periodoId = $datos['periodo_id'] ?? PeriodoEscolar::activo()?->id;
 
-        // Pertenencia: el grupo pedido, o el grupo actual del alumno, debe ser visible
-        $grupoAVer = $datos['grupo_id'] ?? Inscripcion::where('alumno_id', $datos['alumno_id'])->where('periodo_id', $periodoId)->value('grupo_id');
-        abort_unless($grupoAVer && Grupo::visiblesPara($request->user())->whereKey($grupoAVer)->exists(), 403, 'No tienes permiso para realizar esta acción.');
+        // Pertenencia: el grupo pedido, o el del alumno (o donde recursa), debe ser visible
+        $grupos = isset($datos['grupo_id']) ? [$datos['grupo_id']] : Alumno::find($datos['alumno_id'])->gruposDelPeriodo($periodoId);
+        abort_unless($request->user()->veAlgunGrupo($grupos), 403, 'No tienes permiso para realizar esta acción.');
 
         $filas = Asistencia::query()
             ->with(['alumno:id,matricula,nombre', 'sesion.horario.materia:id,clave,nombre', 'sesion.horario.grupo.grado', 'justificacion:id,asistencia_id,motivo'])

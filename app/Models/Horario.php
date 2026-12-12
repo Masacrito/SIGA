@@ -54,10 +54,13 @@ class Horario extends Model
         return Carbon::parse($fecha)->dayOfWeekIso === $this->dia_semana;
     }
 
-    /** IDs de los alumnos inscritos en el grupo de este horario, de entre los dados. */
+    /** IDs de los alumnos de este horario, de entre los dados: inscritos en el grupo o que recursan aquí la materia. */
     public function alumnosInscritos(array $alumnoIds): array
     {
-        return Inscripcion::where('grupo_id', $this->grupo_id)->whereIn('alumno_id', $alumnoIds)->pluck('alumno_id')->all();
+        return Inscripcion::where('grupo_id', $this->grupo_id)->whereIn('alumno_id', $alumnoIds)->pluck('alumno_id')
+            ->merge(Recursamiento::where('grupo_id', $this->grupo_id)->where('materia_id', $this->materia_id)
+                ->whereIn('alumno_id', $alumnoIds)->pluck('alumno_id'))
+            ->all();
     }
 
     public function grupo(): BelongsTo

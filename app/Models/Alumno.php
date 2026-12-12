@@ -53,6 +53,19 @@ class Alumno extends Model
         return $this->hasMany(Inscripcion::class, 'alumno_id');
     }
 
+    /** Su grupo del periodo y los grupos donde recursa alguna materia. */
+    public function gruposDelPeriodo(?int $periodoId): array
+    {
+        return $this->inscripciones()->where('periodo_id', $periodoId)->pluck('grupo_id')
+            ->merge($this->recursamientos()->whereRelation('grupo', 'periodo_id', $periodoId)->pluck('grupo_id'))
+            ->all();
+    }
+
+    public function recursamientos(): HasMany
+    {
+        return $this->hasMany(Recursamiento::class, 'alumno_id');
+    }
+
     public function padresTutores(): BelongsToMany
     {
         return $this->belongsToMany(PadreTutor::class, 'alumno_padre_tutor', 'alumno_id', 'padre_tutor_id')

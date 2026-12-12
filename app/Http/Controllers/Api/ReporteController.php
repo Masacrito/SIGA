@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Configuracion;
 use App\Models\Grupo;
 use App\Models\Inscripcion;
+use App\Models\Recursamiento;
 use App\Support\Reporte\Pdf;
 use App\Support\Reporte\Xlsx;
 use App\Support\Semaforo;
@@ -18,7 +19,8 @@ use Symfony\Component\HttpFoundation\Response;
 /**
  * CU-07: reporte de un grupo en su periodo — asistencia con el mismo cálculo del
  * semáforo y promedio de calificaciones numéricas. PDF para imprimir, Excel para trabajarlo.
- * Las bajas no aparecen (igual que en el semáforo).
+ * Las bajas no aparecen (igual que en el semáforo). Los que recursan aquí una
+ * materia van al final, con la materia en la situación.
  */
 class ReporteController extends Controller
 {
@@ -37,11 +39,16 @@ class ReporteController extends Controller
             throw ValidationException::withMessages(['periodo_id' => 'El grupo no es de ese periodo.']);
         }
 
-        $inscripciones = Inscripcion::with('alumno')
+        $porNombre = fn ($c) => $c->sortBy('alumno.nombre', SORT_NATURAL | SORT_FLAG_CASE);
+        $inscripciones = $porNombre(Inscripcion::with('alumno')
             ->where('grupo_id', $grupo->id)->where('periodo_id', $grupo->periodo_id)
-            ->whereRelation('alumno', 'activo', true)
-            ->get()->sortBy('alumno.nombre', SORT_NATURAL | SORT_FLAG_CASE)->values();
-        $ids = $inscripciones->pluck('alumno_id')->all();
+            ->whereRelation('alumno', 'activo', true)->get())
+            ->map(fn ($i) => (object) ['alumno' => $i->alumno, 'alumno_id' => $i->alumno_id, 'situacion' => ucfirst($i->situacion_academica)])
+            ->concat($porNombre(Recursamiento::with(['alumno', 'materia'])->where('grupo_id', $grupo->id)
+                ->whereRelation('alumno', 'activo', true)->get())
+                ->map(fn ($r) => (object) ['alumno' => $r->alumno, 'alumno_id' => $r->alumno_id, 'situacion' => "Recursa {$r->materia->clave}"]))
+            ->values();
+        $ids = array_values(array_unique($inscripciones->pluck('alumno_id')->all()));
         $riesgo = $ids ? Semaforo::calcular($ids, $grupo->periodo_id) : [];
         $promedios = $this->promedios($ids, $grupo->periodo_id);
 
@@ -57,8 +64,8 @@ class ReporteController extends Controller
             'columnas' => [
                 ['titulo' => 'No.', 'ancho' => 28, 'alinear' => 'der'],
                 ['titulo' => 'Matrícula', 'ancho' => 80],
-                ['titulo' => 'Alumno', 'ancho' => 210],
-                ['titulo' => 'Situación', 'ancho' => 62],
+                ['titulo' => 'Alumno', 'ancho' => 196],
+                ['titulo' => 'Situación', 'ancho' => 76],
                 ['titulo' => 'Clases', 'ancho' => 42, 'alinear' => 'der'],
                 ['titulo' => 'Faltas', 'ancho' => 42, 'alinear' => 'der'],
                 ['titulo' => 'Retardos', 'ancho' => 50, 'alinear' => 'der'],
@@ -71,7 +78,7 @@ class ReporteController extends Controller
                 $n + 1,
                 $i->alumno->matricula,
                 $i->alumno->nombre,
-                ucfirst($i->situacion_academica),
+                $i->situacion,
                 $riesgo[$i->alumno_id]['clases'],
                 $riesgo[$i->alumno_id]['ausencias'],
                 $riesgo[$i->alumno_id]['retardos'],
