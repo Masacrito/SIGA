@@ -51,7 +51,7 @@ class SemaforoTest extends TestCase
         $alumno = Alumno::create(['matricula' => uniqid(), 'nombre' => 'Prueba Prueba Alumno', 'activo' => true]);
         Inscripcion::create(['alumno_id' => $alumno->id, 'grupo_id' => $grupo->id, 'periodo_id' => $this->periodo]);
 
-        $fecha = Carbon::parse('2026-12-01');
+        $fecha = Carbon::parse($this->dia(0));
         foreach ($dias as $i => $clases) {
             $horarios = ($i < $diasEnOtro ? $otroGrupo : $grupo)->horarios()->orderBy('id')->get();
             foreach ($clases as $k => $estado) {
@@ -62,6 +62,12 @@ class SemaforoTest extends TestCase
         }
 
         return $alumno;
+    }
+
+    /** Día $n de las clases de prueba: en el futuro, para no chocar con las del seeder (últimos 28 días). */
+    private function dia(int $n): string
+    {
+        return Carbon::today()->addDays(30 + $n)->toDateString();
     }
 
     private function riesgo(Alumno $a): array
@@ -154,12 +160,12 @@ class SemaforoTest extends TestCase
 
         $h = $this->getJson("/api/asistencias/historial?alumno_id={$a->id}")->assertOk()->json();
         $this->assertCount(4, $h);
-        $this->assertSame('2026-12-02', $h[0]['fecha']); // lo más reciente primero
+        $this->assertSame($this->dia(1), $h[0]['fecha']); // lo más reciente primero
         $this->assertSame(['A', 'B'], [$h[0]['grupo']['letra'], $h[3]['grupo']['letra']]); // incluye su grupo anterior
         $this->assertSame('Consulta médica', collect($h)->firstWhere('estado', 'justificado')['motivo_justificacion']);
         $this->assertArrayHasKey('nombre', $h[0]['materia']);
 
-        $grupo = $this->getJson('/api/asistencias/historial?grupo_id='.$this->grupo('1', 'A')->id.'&fecha_inicio=2026-12-02&fecha_fin=2026-12-02')->assertOk()->json();
+        $grupo = $this->getJson('/api/asistencias/historial?grupo_id='.$this->grupo('1', 'A')->id.'&fecha_inicio='.$this->dia(1).'&fecha_fin='.$this->dia(1))->assertOk()->json();
         $this->assertSame([$a->id], array_values(array_unique(array_column(array_column($grupo, 'alumno'), 'id'))));
 
         $e = $this->getJson("/api/alumnos/{$a->id}")->assertOk()->json();
