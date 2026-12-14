@@ -43,7 +43,7 @@ class SemaforoController extends Controller
             ->whereNotIn('alumno_id', $inscripciones->pluck('alumno_id'))
             ->whereRelation('alumno', 'activo', true)
             ->get()->unique('alumno_id');
-        $lista = $inscripciones->map(fn (Inscripcion $i) => [$i->alumno, $i->grupo_id, $i->situacion_academica])
+        $lista = $inscripciones->toBase()->map(fn (Inscripcion $i) => [$i->alumno, $i->grupo_id, $i->situacion_academica])
             ->merge($recursan->map(fn (Recursamiento $r) => [$r->alumno, $r->grupo_id, 'recursador']));
         $riesgo = Semaforo::calcular($lista->map(fn ($f) => $f[0]->id)->all(), $periodo->id);
 

@@ -9,6 +9,7 @@ use App\Models\Grupo;
 use App\Models\Horario;
 use App\Models\PeriodoEscolar;
 use App\Models\SesionClase;
+use App\Models\Usuario;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -77,7 +78,8 @@ class AsistenciaController extends Controller
 
     /**
      * CU-04 offline. Idempotente por uuid_local: reintentar el mismo envío es seguro.
-     * Un registro de otro uuid_local para el mismo alumno y sesión es "conflicto" y no se sobreescribe.
+     * Si ya hay registro de ese alumno en esa sesión (otro uuid_local o captura en línea),
+     * decide resolverConflicto().
      */
     public function sincronizar(Request $request): JsonResponse
     {
@@ -108,6 +110,7 @@ class AsistenciaController extends Controller
             $inscritos = $motivoLista ? [] : $horario->alumnosInscritos(array_column($lista['registros'], 'alumno_id'));
 
             foreach ($lista['registros'] as $r) {
+                $capturada = Carbon::parse($r['capturada_en'])->setTimezone(config('app.timezone'));
                 // ponytail: sin bloqueo; si dos envíos iguales llegan a la vez, el segundo choca con el unique y la app reintenta
                 $porUuid = Asistencia::firstWhere('uuid_local', $r['uuid_local']);
                 $existente = $sesion?->asistencias()->firstWhere('alumno_id', $r['alumno_id']);
@@ -115,13 +118,13 @@ class AsistenciaController extends Controller
                     (bool) $porUuid => ['estado_sync' => 'duplicado', 'asistencia_id' => $porUuid->id],
                     (bool) $motivoLista => ['estado_sync' => 'error', 'asistencia_id' => null, 'motivo' => $motivoLista],
                     ! in_array($r['alumno_id'], $inscritos) => ['estado_sync' => 'error', 'asistencia_id' => null, 'motivo' => 'alumno_id '.self::NO_PERTENECE],
-                    (bool) $existente => ['estado_sync' => 'conflicto', 'asistencia_id' => $existente->id, 'motivo' => 'ya existe un registro para este alumno en esta sesión con otro uuid_local'],
+                    (bool) $existente => $this->resolverConflicto($existente, $r, $capturada, $request->user()),
                     default => ['estado_sync' => 'creado', 'asistencia_id' => $sesion->asistencias()->create([
                         'alumno_id' => $r['alumno_id'],
                         'registrado_por' => $request->user()->id,
                         'estado' => $r['estado'],
                         'uuid_local' => $r['uuid_local'],
-                        'capturada_en' => Carbon::parse($r['capturada_en'])->setTimezone(config('app.timezone')),
+                        'capturada_en' => $capturada,
                         'origen' => 'offline',
                         'sincronizada_en' => now(),
                     ])->id],
@@ -130,6 +133,35 @@ class AsistenciaController extends Controller
         }
 
         return response()->json(['resultados' => $resultados]);
+    }
+
+    /**
+     * Política de conflicto (Kevin, 2026-12-13, opción c): gana la captura más reciente
+     * del mismo usuario ("actualizado"). Se conserva lo guardado ("conflicto", la app solo
+     * avisa) si ya está justificada, si la capturó otra persona (suplencia) o si lo guardado
+     * es más reciente.
+     */
+    private function resolverConflicto(Asistencia $existente, array $r, Carbon $capturada, Usuario $usuario): array
+    {
+        $motivo = match (true) {
+            $existente->estado === 'justificado' => 'la falta ya está justificada',
+            (int) $existente->registrado_por !== $usuario->id => "la capturó {$existente->registradoPor->nombre}",
+            $capturada->lte($existente->capturada_en) => 'ya hay una captura más reciente',
+            default => null,
+        };
+        if ($motivo) {
+            return ['estado_sync' => 'conflicto', 'asistencia_id' => $existente->id, 'motivo' => "no se aplicó: {$motivo}"];
+        }
+
+        $existente->update([
+            'estado' => $r['estado'],
+            'uuid_local' => $r['uuid_local'],
+            'capturada_en' => $capturada,
+            'origen' => 'offline',
+            'sincronizada_en' => now(),
+        ]);
+
+        return ['estado_sync' => 'actualizado', 'asistencia_id' => $existente->id];
     }
 
     /**

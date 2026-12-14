@@ -257,6 +257,23 @@ class ImportacionTest extends TestCase
         $this->assertTrue(Hash::check($r->json('credenciales.0.password'), $luis->fresh()->password));
     }
 
+    /** Semestre recién activado: el periodo todavía no tiene ninguna clase (antes respondía 500). */
+    public function test_docentes_en_periodo_nuevo_sin_clases(): void
+    {
+        $base = $this->grupo('1', 'A');
+        PeriodoEscolar::query()->update(['estado' => 'cerrado']);
+        $periodo = PeriodoEscolar::create(['nombre' => '2027-B', 'estado' => 'activo']);
+        $nuevo = Grupo::create(['grado_id' => $base->grado_id, 'plantel_id' => $base->plantel_id, 'periodo_id' => $periodo->id, 'letra' => 'Z', 'turno' => 'matutino']);
+
+        $libro = $this->como('admin')->plantilla(['tipo' => 'docentes']);
+        $libro->getSheetByName('Clases')->fromArray([
+            ['D-0001', '1Z matutino', $this->materia('A0021'), '', '', '', '', '', '13:00-13:50'],
+        ], null, 'A2', true);
+
+        $this->subir($libro)->assertCreated()->assertJson(['estado' => 'completado', 'filas_procesadas' => 1]);
+        $this->assertSame(1, Horario::where('grupo_id', $nuevo->id)->count());
+    }
+
     public function test_docentes_todo_o_nada_con_hoja_fila_y_columna(): void
     {
         $admin = Usuario::where('username', 'admin')->firstOrFail();

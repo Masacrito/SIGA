@@ -127,7 +127,7 @@ class SeguimientoTest extends TestCase
         $pdf = $this->como('orientador1')->get("/api/reportes?grupo_id={$g->id}")->assertOk()
             ->assertHeader('Content-Type', 'application/pdf');
         $this->assertStringStartsWith('%PDF-1.4', $pdf->getContent());
-        $this->assertStringContainsString('attachment; filename="SIGA_asistencia_1a_matutino_2026_b.pdf"', $pdf->headers->get('Content-Disposition'));
+        $this->assertStringContainsString('attachment; filename="SIGA_asistencia_1a_matutino_2026_a.pdf"', $pdf->headers->get('Content-Disposition'));
         $this->assertStringContainsString('/Count ', $pdf->getContent());
 
         $xlsx = $this->get("/api/reportes?grupo_id={$g->id}&formato=excel")->assertOk()->getContent();

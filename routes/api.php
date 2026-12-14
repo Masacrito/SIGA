@@ -69,14 +69,24 @@ Route::middleware(['auth:sanctum', 'password.vigente'])->group(function () {
         Route::prefix('catalogos')->group(function () {
             Route::get('/planteles', [Api\Catalogos\PlantelController::class, 'index']);
             Route::post('/planteles', [Api\Catalogos\PlantelController::class, 'store']);
+            Route::put('/planteles/{plantel}', [Api\Catalogos\PlantelController::class, 'update']);
+            Route::delete('/planteles/{plantel}', [Api\Catalogos\PlantelController::class, 'destroy']);
             Route::get('/grados', [Api\Catalogos\GradoController::class, 'index']);
             Route::post('/grados', [Api\Catalogos\GradoController::class, 'store']);
+            Route::put('/grados/{grado}', [Api\Catalogos\GradoController::class, 'update']);
+            Route::delete('/grados/{grado}', [Api\Catalogos\GradoController::class, 'destroy']);
             Route::get('/grupos', [Api\Catalogos\GrupoController::class, 'index']);
             Route::post('/grupos', [Api\Catalogos\GrupoController::class, 'store']);
+            Route::put('/grupos/{grupo}', [Api\Catalogos\GrupoController::class, 'update']);
+            Route::delete('/grupos/{grupo}', [Api\Catalogos\GrupoController::class, 'destroy']);
             Route::get('/materias', [Api\Catalogos\MateriaController::class, 'index']);
             Route::post('/materias', [Api\Catalogos\MateriaController::class, 'store']);
+            Route::put('/materias/{materia}', [Api\Catalogos\MateriaController::class, 'update']);
+            Route::delete('/materias/{materia}', [Api\Catalogos\MateriaController::class, 'destroy']);
             Route::get('/periodos-escolares', [Api\Catalogos\PeriodoEscolarController::class, 'index']);
             Route::post('/periodos-escolares', [Api\Catalogos\PeriodoEscolarController::class, 'store']);
+            Route::put('/periodos-escolares/{periodo}', [Api\Catalogos\PeriodoEscolarController::class, 'update']);
+            Route::delete('/periodos-escolares/{periodo}', [Api\Catalogos\PeriodoEscolarController::class, 'destroy']);
             Route::get('/docentes', [Api\Catalogos\DocenteController::class, 'index']);
         });
         Route::get('/padres-tutores', [Api\PadreTutorController::class, 'index']);

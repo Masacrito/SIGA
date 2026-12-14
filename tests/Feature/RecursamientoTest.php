@@ -82,4 +82,20 @@ class RecursamientoTest extends TestCase
             ->assertJsonMissing(['id' => $alumnoId]);
         $this->como('orientador2')->getJson("/api/alumnos/{$alumnoId}")->assertForbidden();
     }
+
+    /** Grupo sin alumnos propios (inicio de semestre) pero con un recursador: la lista y el semáforo no truenan. */
+    public function test_grupo_solo_con_recursadores(): void
+    {
+        $a3 = $this->grupo('3', 'A');
+        $tlr = Materia::where('clave', 'A0023')->value('id');
+        $alumnoId = Inscripcion::where('grupo_id', $this->grupo('1', 'B')->id)->value('alumno_id');
+        $this->como('admin')->postJson("/api/alumnos/{$alumnoId}/recursamientos", ['grupo_id' => $a3->id, 'materia_id' => $tlr])->assertCreated();
+        Inscripcion::where('grupo_id', $a3->id)->delete(); // 3° A se queda sin alumnos propios
+
+        $this->como('docente2')->getJson("/api/grupos/{$a3->id}/alumnos?materia_id={$tlr}")->assertOk()
+            ->assertJsonCount(1)->assertJsonPath('0.situacion_academica', 'recursador');
+
+        $this->como('orientador2')->getJson('/api/semaforo-riesgo')->assertOk()
+            ->assertJsonPath('0.alumno.id', $alumnoId);
+    }
 }

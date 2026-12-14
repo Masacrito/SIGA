@@ -230,7 +230,7 @@ class Docentes
 
         // --- Choques: ni el grupo ni quien da la clase pueden estar en dos clases a la vez ---
         // Se revisa contra cómo quedaría el horario: lo que ya existe, con lo del archivo encima.
-        $actuales = Horario::with('docente')->whereIn('grupo_id', $grupos->values())->get()
+        $actuales = Horario::with('docente')->whereIn('grupo_id', $grupos->values())->get()->toBase()
             ->map(fn (Horario $h) => [
                 'fila' => null, 'numero' => $h->docente->numero_empleado, 'docente_id' => $h->docente_id, 'grupo_id' => $h->grupo_id, 'materia_id' => $h->materia_id,
                 'dia' => $h->dia_semana, 'ini' => substr($h->hora_inicio, 0, 5), 'fin' => substr($h->hora_fin, 0, 5), 'id' => $h->id,

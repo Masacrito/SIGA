@@ -7,6 +7,7 @@ use App\Models\Horario;
 use App\Models\Inscripcion;
 use App\Models\SesionClase;
 use App\Models\Usuario;
+use Database\Seeders\PruebasSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -101,6 +102,64 @@ class AsistenciaTest extends TestCase
         // Sin uuid_local: 422 de validación
         $this->postJson('/api/asistencias/sincronizar', $lista([['alumno_id' => $a, 'estado' => 'presente', 'capturada_en' => now()->toIso8601String()]]))
             ->assertUnprocessable();
+    }
+
+    /** Política de conflicto (opción c): gana la captura más reciente del mismo usuario. */
+    public function test_conflicto_gana_la_mas_reciente_salvo_justificada_o_ajena(): void
+    {
+        [$a, $b, $c, $d] = $this->alumnos;
+        $sync = fn (array $registros) => $this->postJson('/api/asistencias/sincronizar', ['listas' => [
+            ['horario_id' => $this->horario->id, 'fecha' => $this->fecha, 'registros' => $registros],
+        ]])->assertOk()->json('resultados');
+        $reg = fn ($alumno, $estado, $hora, $uuid = null) => [
+            'uuid_local' => $uuid ?? (string) Str::uuid(), 'alumno_id' => $alumno, 'estado' => $estado,
+            'capturada_en' => "{$this->fecha}T{$hora}-06:00",
+        ];
+
+        $viejo = (string) Str::uuid();
+        $sync([$reg($a, 'presente', '07:30:00', $viejo), $reg($b, 'ausente', '07:30:00'), $reg($c, 'ausente', '07:30:00'), $reg($d, 'ausente', '07:30:00')]);
+
+        // Mismo docente, otra captura más reciente (segundo celular): se actualiza
+        $nuevo = (string) Str::uuid();
+        $r = $sync([$reg($a, 'ausente', '07:45:00', $nuevo)]);
+        $this->assertSame('actualizado', $r[0]['estado_sync']);
+        $asistencia = Asistencia::find($r[0]['asistencia_id']);
+        $this->assertSame(['ausente', $nuevo], [$asistencia->estado, $asistencia->uuid_local]);
+
+        // El celular viejo reenvía su captura (más antigua): no pisa la nueva
+        $r = $sync([$reg($a, 'presente', '07:30:00', $viejo)]);
+        $this->assertSame(['conflicto', 'no se aplicó: ya hay una captura más reciente'], [$r[0]['estado_sync'], $r[0]['motivo']]);
+        $this->assertSame('ausente', $asistencia->fresh()->estado);
+
+        // Justificada por el orientador: se conserva aunque la captura sea más nueva
+        Asistencia::where('alumno_id', $b)->whereHas('sesion', fn ($q) => $q->whereDate('fecha', $this->fecha))->update(['estado' => 'justificado']);
+        $r = $sync([$reg($b, 'ausente', '08:00:00')]);
+        $this->assertSame('no se aplicó: la falta ya está justificada', $r[0]['motivo']);
+
+        // Capturada por otra persona (suplencia del admin): se conserva
+        $admin = Usuario::where('username', 'admin')->first();
+        Asistencia::where('alumno_id', $c)->whereHas('sesion', fn ($q) => $q->whereDate('fecha', $this->fecha))->update(['registrado_por' => $admin->id]);
+        $r = $sync([$reg($c, 'presente', '08:00:00')]);
+        $this->assertSame("no se aplicó: la capturó {$admin->nombre}", $r[0]['motivo']);
+        $this->assertSame(['justificado', 'ausente'], [
+            Asistencia::where('alumno_id', $b)->latest('id')->first()->estado,
+            Asistencia::where('alumno_id', $c)->latest('id')->first()->estado,
+        ]);
+    }
+
+    /** Los UUID fijos del seeder que usa la app móvil para probar. */
+    public function test_casos_fijos_para_la_app(): void
+    {
+        $existente = Asistencia::with('sesion')->firstWhere('uuid_local', PruebasSeeder::UUID_CONFLICTO_EXISTENTE);
+        $this->actingAs($existente->sesion->horario->docente->usuario);
+        $r = $this->postJson('/api/asistencias/sincronizar', ['listas' => [[
+            'horario_id' => $existente->sesion->horario_id, 'fecha' => $existente->sesion->fecha->toDateString(), 'registros' => [
+                ['uuid_local' => (string) Str::uuid(), 'alumno_id' => $existente->alumno_id, 'estado' => 'retardo', 'capturada_en' => now()->toIso8601String()],
+                ['uuid_local' => PruebasSeeder::UUID_DUPLICADO, 'alumno_id' => 1, 'estado' => 'presente', 'capturada_en' => now()->toIso8601String()],
+            ],
+        ]]])->assertOk()->json('resultados');
+        $this->assertSame(['conflicto', 'duplicado'], array_column($r, 'estado_sync'));
+        $this->assertStringStartsWith('no se aplicó: la capturó', $r[0]['motivo']);
     }
 
     public function test_sincronizar_horario_ajeno_es_error_por_registro(): void

@@ -22,7 +22,7 @@ class GrupoController extends Controller
             'situacion_academica' => $situacion,
         ];
 
-        $lista = $grupo->alumnos()->orderBy('nombre')->get()->map(fn ($a) => $fila($a, $a->pivot->situacion_academica));
+        $lista = $grupo->alumnos()->orderBy('nombre')->get()->toBase()->map(fn ($a) => $fila($a, $a->pivot->situacion_academica));
         if ($materiaId = $request->integer('materia_id')) {
             $lista = $lista->merge(Alumno::whereHas('recursamientos', fn ($q) => $q
                 ->where('grupo_id', $grupo->id)->where('materia_id', $materiaId))

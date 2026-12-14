@@ -37,7 +37,7 @@ class PruebasSeeder extends Seeder
     /** UUID ya sincronizado: reenviarlo debe responder "duplicado". */
     public const UUID_DUPLICADO = '00000000-0000-4000-8000-000000000001';
 
-    /** Ya hay registro de ese alumno en esa sesión: un uuid nuevo debe dar "conflicto". */
+    /** Ya hay registro de ese alumno en esa sesión, capturado por el admin: un uuid nuevo debe dar "conflicto". */
     public const UUID_CONFLICTO_EXISTENTE = '00000000-0000-4000-8000-000000000002';
 
     private const ALUMNOS_POR_GRUPO = 25;
@@ -335,14 +335,16 @@ class PruebasSeeder extends Seeder
 
         // Casos fijos para probar la sincronización offline desde la app:
         // en la sesión más reciente de 1A, el alumno 1 ya tiene UUID_DUPLICADO
-        // y el alumno 2 ya tiene UUID_CONFLICTO_EXISTENTE.
+        // y el alumno 2 ya tiene UUID_CONFLICTO_EXISTENTE, capturado por el admin
+        // (suplencia): otro uuid para él da "conflicto" aunque sea más reciente.
         $ultima = collect($sesionesPorGrupo['1A'])->map(fn ($s) => $s['sesion'])
             ->sortBy(fn ($s) => $s->fecha->format('Y-m-d').' '.$s->horario->hora_inicio)->last();
 
         foreach ([0 => self::UUID_DUPLICADO, 1 => self::UUID_CONFLICTO_EXISTENTE] as $idx => $uuid) {
             Asistencia::where('sesion_clase_id', $ultima->id)
                 ->where('alumno_id', $this->alumnos['1A'][$idx]->id)
-                ->update(['uuid_local' => $uuid, 'origen' => 'offline', 'sincronizada_en' => $ahora]);
+                ->update(['uuid_local' => $uuid, 'origen' => 'offline', 'sincronizada_en' => $ahora]
+                    + ($uuid === self::UUID_CONFLICTO_EXISTENTE ? ['registrado_por' => $this->usuarios['admin']->id] : []));
         }
     }
 
@@ -459,7 +461,7 @@ class PruebasSeeder extends Seeder
 
         $importacion->errores()->createMany([
             ['fila' => 17, 'columna' => 'matricula', 'mensaje' => 'La matrícula 2607103500001 no tiene 14 dígitos.'],
-            ['fila' => 63, 'columna' => 'grupo', 'mensaje' => 'El grupo 4Z no existe en el periodo 2026 B.'],
+            ['fila' => 63, 'columna' => 'grupo', 'mensaje' => 'El grupo 4Z no existe en el periodo 2026-A.'],
         ]);
     }
 }

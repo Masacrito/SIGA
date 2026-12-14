@@ -40,6 +40,22 @@ info:
          lo pedía, así que el servidor no tenía forma de saber a qué sesión
          pertenecía el registro.
 
+    CAMBIOS EN v1.12.0 (2026-12-14, política de conflicto offline):
+      - /asistencias/sincronizar: nuevo estado_sync "actualizado". Si ya hay
+        registro de ese alumno en esa sesión, gana la captura más reciente del
+        mismo usuario; se conserva lo guardado ("conflicto", con motivo) si ya
+        está justificada, si la capturó otra persona o si es más reciente.
+      - La app ya no necesita pantalla para resolver conflictos: solo avisa.
+
+    CAMBIOS EN v1.11.0 (2026-12-14, edición de catálogos):
+      - PUT y DELETE en /catalogos/{planteles,grados,grupos,materias,periodos-escolares}/{id}.
+        Eliminar solo si nada lo usa (409). El periodo activo no se cierra ni se
+        elimina directamente; activar otro lo cierra.
+      - Grupo: se corrigen grado, letra y turno; periodo y plantel no cambian.
+      - Materia: el tipo de evaluación no cambia si ya hay calificaciones (422).
+      - Nombres de periodo como el COBACH (2026-A ago–dic, 2027-B feb–jul).
+      - Son 77 operaciones.
+
     CAMBIOS EN v1.10.0 (2026-12-11, recursadores):
       - Un alumno puede recursar una materia en otro grupo (contraturno) sin
         dejar su grupo: POST/DELETE /alumnos/{alumno_id}/recursamientos.
@@ -128,7 +144,7 @@ info:
       en vez de sesion_clase_id); AsistenciaInput separado en online/offline;
       resultados por registro en lote y sincronizar; gestión de roles/permisos,
       padres/tutores y GET /alumnos agregados.
-  version: 1.10.0
+  version: 1.12.0
 
 servers:
   - url: http://127.0.0.1:8000/api
@@ -484,8 +500,13 @@ paths:
         horario_id + fecha (datos que el docente ya conoce localmente) y
         el servidor busca o crea la sesion_clase al sincronizar. Por eso
         tampoco existe un POST /sesiones-clase previo en el flujo offline.
-        La app borra de su cola local lo que vuelva como creado o duplicado,
-        y deja conflicto/error visibles para que el docente los revise.
+        Si ya hay registro de ese alumno en esa sesión (otro uuid_local o una
+        captura en línea), gana la captura más reciente del mismo usuario
+        (actualizado). Se conserva lo guardado (conflicto) si la falta ya está
+        justificada, si la capturó otra persona (suplencia) o si lo guardado es
+        más reciente. La app borra de su cola creado, duplicado, actualizado y
+        conflicto (en conflicto solo muestra el aviso con el motivo); deja
+        error visible para revisarlo.
       x-permission: registrar_asistencia
       requestBody:
         required: true
@@ -529,14 +550,16 @@ paths:
                         uuid_local: { type: string }
                         estado_sync:
                           type: string
-                          enum: [creado, duplicado, conflicto, error]
+                          enum: [creado, duplicado, actualizado, conflicto, error]
                           description: >
                             creado = insertado; duplicado = ese uuid_local
                             ya existía, no se tocó nada (reintento seguro);
-                            conflicto = ya había un registro de ese alumno
-                            en esa sesión con OTRO uuid_local, no se
-                            sobreescribe automáticamente; error = falló
-                            una validación (ver motivo)
+                            actualizado = había un registro del mismo usuario
+                            más antiguo y se reemplazó (estado, uuid_local,
+                            capturada_en); conflicto = se conservó lo guardado
+                            y no se aplicó este registro (motivo: justificada,
+                            la capturó otra persona o hay una captura más
+                            reciente); error = falló una validación (ver motivo)
                         asistencia_id: { type: integer, nullable: true }
                         motivo: { type: string }
               examples:
@@ -552,13 +575,18 @@ paths:
                 con_conflicto:
                   value:
                     resultados:
-                      - { uuid_local: "7c22d1e0-1111-4222-8333-444455556666", estado_sync: conflicto, asistencia_id: 3990, motivo: "ya existe un registro para este alumno en esta sesión con otro uuid_local" }
+                      - { uuid_local: "7c22d1e0-1111-4222-8333-444455556666", estado_sync: conflicto, asistencia_id: 3990, motivo: "no se aplicó: la capturó Administración del Plantel" }
+                con_actualizado:
+                  value:
+                    resultados:
+                      - { uuid_local: "8d33e2f1-3333-4444-8555-666677778888", estado_sync: actualizado, asistencia_id: 3991 }
                 mixto:
                   value:
                     resultados:
                       - { uuid_local: "550e8400-e29b-41d4-a716-446655440000", estado_sync: creado, asistencia_id: 4101 }
                       - { uuid_local: "00000000-0000-4000-8000-000000000001", estado_sync: duplicado, asistencia_id: 3998 }
-                      - { uuid_local: "7c22d1e0-1111-4222-8333-444455556666", estado_sync: conflicto, asistencia_id: 3990, motivo: "ya existe un registro para este alumno en esta sesión con otro uuid_local" }
+                      - { uuid_local: "8d33e2f1-3333-4444-8555-666677778888", estado_sync: actualizado, asistencia_id: 3991 }
+                      - { uuid_local: "7c22d1e0-1111-4222-8333-444455556666", estado_sync: conflicto, asistencia_id: 3990, motivo: "no se aplicó: la falta ya está justificada" }
                       - { uuid_local: "9f01aa00-2222-4333-8444-555566667777", estado_sync: error, asistencia_id: null, motivo: "alumno_id no pertenece al grupo de este horario" }
         '401': { $ref: '#/components/responses/NoAutenticado' }
         '403': { $ref: '#/components/responses/SinPermiso' }
@@ -1323,6 +1351,52 @@ paths:
         '403': { $ref: '#/components/responses/SinPermiso' }
         '422': { $ref: '#/components/responses/ErrorValidacion' }
 
+  /catalogos/planteles/{plantel_id}:
+    parameters:
+      - name: plantel_id
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      tags: [Administrador]
+      summary: Editar un plantel
+      description: >
+        La clave CCT sigue siendo única.
+      x-permission: gestionar_catalogos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clave, nombre]
+              properties:
+                clave: { type: string, example: "07ECB0043I" }
+                nombre: { type: string }
+      responses:
+        '200':
+          description: Registro actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Plantel' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422': { $ref: '#/components/responses/ErrorValidacion' }
+    delete:
+      tags: [Administrador]
+      summary: Eliminar un plantel
+      description: >
+        Solo si no tiene grupos; si los tiene, 409.
+      x-permission: gestionar_catalogos
+      responses:
+        '204':
+          description: Eliminado
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+
   /catalogos/grados:
     get:
       tags: [Administrador]
@@ -1360,6 +1434,51 @@ paths:
         '401': { $ref: '#/components/responses/NoAutenticado' }
         '403': { $ref: '#/components/responses/SinPermiso' }
         '422': { $ref: '#/components/responses/ErrorValidacion' }
+
+  /catalogos/grados/{grado_id}:
+    parameters:
+      - name: grado_id
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      tags: [Administrador]
+      summary: Editar un grado
+      description: >
+        El nombre sigue siendo único.
+      x-permission: gestionar_catalogos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nombre]
+              properties:
+                nombre: { type: string, example: "2" }
+      responses:
+        '200':
+          description: Registro actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Grado' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422': { $ref: '#/components/responses/ErrorValidacion' }
+    delete:
+      tags: [Administrador]
+      summary: Eliminar un grado
+      description: >
+        Solo si no tiene grupos; si los tiene, 409.
+      x-permission: gestionar_catalogos
+      responses:
+        '204':
+          description: Eliminado
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
 
   /catalogos/grupos:
     get:
@@ -1399,6 +1518,54 @@ paths:
         '403': { $ref: '#/components/responses/SinPermiso' }
         '409': { $ref: '#/components/responses/Conflicto' }
         '422': { $ref: '#/components/responses/ErrorValidacion' }
+
+  /catalogos/grupos/{grupo_id}:
+    parameters:
+      - name: grupo_id
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      tags: [Administrador]
+      summary: Editar un grupo
+      description: >
+        Corrige grado, letra o turno (la letra se guarda en mayúscula). El periodo y el plantel no cambian. 409 si ya existe otro grupo igual en el periodo.
+      x-permission: gestionar_catalogos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [grado_id, letra, turno]
+              properties:
+                grado_id: { type: integer }
+                letra: { type: string, maxLength: 1, example: "A" }
+                turno: { type: string, enum: [matutino, vespertino] }
+      responses:
+        '200':
+          description: Registro actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Grupo' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+        '422': { $ref: '#/components/responses/ErrorValidacion' }
+    delete:
+      tags: [Administrador]
+      summary: Eliminar un grupo
+      description: >
+        Solo si no tiene alumnos inscritos, horarios ni recursadores; si los tiene, 409. Sus asignaciones de orientador se quitan.
+      x-permission: gestionar_catalogos
+      responses:
+        '204':
+          description: Eliminado
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
 
   /catalogos/docentes:
     get:
@@ -1554,6 +1721,53 @@ paths:
         '403': { $ref: '#/components/responses/SinPermiso' }
         '422': { $ref: '#/components/responses/ErrorValidacion' }
 
+  /catalogos/materias/{materia_id}:
+    parameters:
+      - name: materia_id
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      tags: [Administrador]
+      summary: Editar una materia
+      description: >
+        La clave sigue siendo única. El tipo de evaluación no cambia si la materia ya tiene calificaciones (422).
+      x-permission: gestionar_catalogos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [clave, nombre]
+              properties:
+                clave: { type: string, example: "A0021" }
+                nombre: { type: string }
+                tipo_evaluacion: { type: string, enum: [numerica, alfanumerica] }
+      responses:
+        '200':
+          description: Registro actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Materia' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422': { $ref: '#/components/responses/ErrorValidacion' }
+    delete:
+      tags: [Administrador]
+      summary: Eliminar una materia
+      description: >
+        Solo si no tiene horarios, calificaciones ni recursadores; si los tiene, 409.
+      x-permission: gestionar_catalogos
+      responses:
+        '204':
+          description: Eliminado
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
+
   /catalogos/periodos-escolares:
     get:
       tags: [Administrador]
@@ -1584,7 +1798,7 @@ paths:
               type: object
               required: [nombre]
               properties:
-                nombre: { type: string, example: "2026 B" }
+                nombre: { type: string, example: "2026-A" }
                 fecha_inicio: { type: string, format: date }
                 fecha_fin: { type: string, format: date }
                 estado: { type: string, enum: [activo, cerrado], default: activo }
@@ -1597,6 +1811,54 @@ paths:
         '401': { $ref: '#/components/responses/NoAutenticado' }
         '403': { $ref: '#/components/responses/SinPermiso' }
         '422': { $ref: '#/components/responses/ErrorValidacion' }
+
+  /catalogos/periodos-escolares/{periodo_id}:
+    parameters:
+      - name: periodo_id
+        in: path
+        required: true
+        schema: { type: integer }
+    put:
+      tags: [Administrador]
+      summary: Editar un periodo escolar
+      description: >
+        Pasarlo a activo cierra el que estaba activo (misma transacción). El periodo activo no se puede cerrar directamente (422): se activa otro.
+      x-permission: gestionar_catalogos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [nombre]
+              properties:
+                nombre: { type: string, example: "2026-A" }
+                fecha_inicio: { type: string, format: date, nullable: true }
+                fecha_fin: { type: string, format: date, nullable: true }
+                estado: { type: string, enum: [activo, cerrado] }
+      responses:
+        '200':
+          description: Registro actualizado
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PeriodoEscolar' }
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '422': { $ref: '#/components/responses/ErrorValidacion' }
+    delete:
+      tags: [Administrador]
+      summary: Eliminar un periodo escolar
+      description: >
+        El activo no se elimina (409). Los demás, solo si no tienen grupos, inscripciones ni calificaciones (409).
+      x-permission: gestionar_catalogos
+      responses:
+        '204':
+          description: Eliminado
+        '401': { $ref: '#/components/responses/NoAutenticado' }
+        '403': { $ref: '#/components/responses/SinPermiso' }
+        '404': { $ref: '#/components/responses/NoEncontrado' }
+        '409': { $ref: '#/components/responses/Conflicto' }
 
   /calificaciones/{calificacion_id}:
     put:
@@ -1821,8 +2083,8 @@ paths:
           orientador, correo, grupos que orienta) y hoja Clases (número de
           empleado, grupo, materia y la hora de lunes a sábado como 07:00-07:50).
         Lleva una hoja oculta con tipo, versión y metadatos para reconocerla al subirla.
-        Nombre del archivo en Content-Disposition (SIGA_plantilla_alumnos_2026_b.xlsx,
-        SIGA_calificaciones_1a_matutino_parcial_1_2026_b.xlsx).
+        Nombre del archivo en Content-Disposition (SIGA_plantilla_alumnos_2026_a.xlsx,
+        SIGA_calificaciones_1a_matutino_parcial_1_2026_a.xlsx).
       x-permission: importar_datos
       parameters:
         - { name: tipo, in: query, required: true, schema: { type: string, enum: [alumnos, calificaciones, docentes] } }
@@ -2188,7 +2450,7 @@ components:
       type: object
       properties:
         id: { type: integer }
-        nombre: { type: string, example: "2026 B" }
+        nombre: { type: string, example: "2026-A" }
         fecha_inicio: { type: string, format: date, nullable: true }
         fecha_fin: { type: string, format: date, nullable: true }
         estado: { type: string, enum: [activo, cerrado] }

@@ -22,7 +22,7 @@ use Illuminate\Support\Str;
 /**
  * Demo del prototipo (solo local): un plantel creíble para enseñar el sistema.
  *
- * Periodo 2026 B (agosto–enero) → solo semestres nones: 1°, 3° y 5°.
+ * Periodo 2026-A (agosto–diciembre) → solo semestres nones: 1°, 3° y 5°.
  * Por semestre, grupos A–C matutino y D–G vespertino, 15 alumnos cada uno,
  * un tutor por alumno: 21 grupos, 315 alumnos. 6 materias por semestre, un
  * docente por materia (da en ambos turnos), 2 orientadores (uno por turno) y
@@ -38,7 +38,7 @@ class DemoSeeder extends Seeder
     /** Para la app móvil: reenviarlo debe dar "duplicado" (alumno 1 de 1° A, última clase). */
     public const UUID_DUPLICADO = '00000000-0000-4000-8000-000000000001';
 
-    /** Alumno 2 de 1° A ya tiene registro en la última clase: un uuid nuevo debe dar "conflicto". */
+    /** Alumno 2 de 1° A ya tiene registro en la última clase, capturado por el admin (suplencia): un uuid nuevo debe dar "conflicto". */
     public const UUID_CONFLICTO_EXISTENTE = '00000000-0000-4000-8000-000000000002';
 
     private const PASSWORD = 'password';
@@ -402,7 +402,8 @@ class DemoSeeder extends Seeder
         $ultimaSesion = end($ultimaClase)[0];
         foreach ([1 => self::UUID_DUPLICADO, 2 => self::UUID_CONFLICTO_EXISTENTE] as $pos => $uuid) {
             Asistencia::where('sesion_clase_id', $ultimaSesion)->where('alumno_id', $this->alumnos['1A'][$pos]['alumno']->id)
-                ->update(['uuid_local' => $uuid, 'origen' => 'offline', 'sincronizada_en' => now()]);
+                ->update(['uuid_local' => $uuid, 'origen' => 'offline', 'sincronizada_en' => now()]
+                    + ($uuid === self::UUID_CONFLICTO_EXISTENTE ? ['registrado_por' => $this->usuarios['admin']->id] : []));
         }
     }
 
@@ -615,7 +616,7 @@ class DemoSeeder extends Seeder
         ]);
         $importacion->errores()->createMany([
             ['fila' => 41, 'columna' => 'matricula', 'mensaje' => 'La matrícula 2603500 está incompleta.'],
-            ['fila' => 208, 'columna' => 'grupo', 'mensaje' => 'El grupo 3H no existe en el periodo 2026 B.'],
+            ['fila' => 208, 'columna' => 'grupo', 'mensaje' => 'El grupo 3H no existe en el periodo 2026-A.'],
         ]);
     }
 
